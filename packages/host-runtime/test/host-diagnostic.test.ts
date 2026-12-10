@@ -511,4 +511,29 @@ describe("Host diagnostic formatting", () => {
   ])("redacts credentials and URL values in %s", (input, expected) => {
     expect(formatHostDiagnostic(new Error(input))).toBe(expected);
   });
+
+  it("keeps the scan linear in the number of path fields", () => {
+    // Each quoted path field used to rescan the rest of the text for a following URL, so the
+    // cost grew with the square of the field count and blocked the caller. The output is capped
+    // at 4096 characters, so only the elapsed time is asserted on this input.
+    const fields = 6_400;
+    const started = performance.now();
+    formatHostDiagnostic(
+      new Error(`https://example.invalid/a;token="a"${';token="b"'.repeat(fields)}`),
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it.each([
+    [
+      'https://example.invalid/a;token="a";token="b";token="c"',
+      "https://example.invalid/a;token=[redacted];token=[redacted];token=[redacted]",
+    ],
+    [
+      'https://example.invalid/a;token="a",https://demo-user:demo-pass@other.invalid/b;token="c"',
+      "https://example.invalid/a;token=[redacted],https://other.invalid/b;token=[redacted]",
+    ],
+  ])("keeps a URL boundary between repeated path fields in %s", (input, expected) => {
+    expect(formatHostDiagnostic(new Error(input))).toBe(expected);
+  });
 });

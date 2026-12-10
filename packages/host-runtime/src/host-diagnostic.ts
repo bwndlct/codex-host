@@ -166,6 +166,10 @@ function redactDiagnosticUrl(
   let inParameters = false;
   let offset = urlStart;
   let url = "";
+  // Where the next scheme at or after the current value starts; -1 means not searched yet and
+  // Infinity means the tail holds none. Values are visited in increasing `quotedEnd` order, so an
+  // answer that is not behind the current value still stands.
+  let nextSchemeStart = -1;
   for (let i = userinfo.end; i < end; i += 1) {
     const separator = text[i]!;
     if (separator === "?" || separator === "#") {
@@ -214,17 +218,15 @@ function redactDiagnosticUrl(
       if (spansWhitespace && resumes) end = scanUrlEnd(text, quotedEnd, closingQuote);
       // Another URL that follows the value in the path is a token of its own. A scheme inside
       // this URL's query or fragment stays part of it so that its value remains hidden, so the
-      // search runs only while the scan is still in the path; once the query starts it can no
-      // longer end the URL and skipping it keeps a run of parameters from rescanning the tail.
+      // search runs only while the scan is still in the path. A run of path fields would rescan
+      // the tail for each value, so the answer is reused while it is not behind the value.
       if (!inParameters) {
-        URL_NEXT_SCHEME.lastIndex = quotedEnd;
-        const nextScheme = URL_NEXT_SCHEME.exec(text);
-        if (
-          nextScheme &&
-          nextScheme.index < end &&
-          !/[?#]/u.test(text.slice(quotedEnd, nextScheme.index))
-        ) {
-          end = nextScheme.index;
+        if (nextSchemeStart < quotedEnd) {
+          URL_NEXT_SCHEME.lastIndex = quotedEnd;
+          nextSchemeStart = URL_NEXT_SCHEME.exec(text)?.index ?? Number.POSITIVE_INFINITY;
+        }
+        if (nextSchemeStart < end && !/[?#]/u.test(text.slice(quotedEnd, nextSchemeStart))) {
+          end = nextSchemeStart;
         }
       }
       if (parameterField) adjacentStart = -1;
