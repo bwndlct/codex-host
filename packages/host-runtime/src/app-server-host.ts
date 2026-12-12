@@ -9459,16 +9459,24 @@ export class AppServerHost {
     threadId: string,
     options?: { skipInitialSnapshot?: boolean },
   ): Promise<ExternalThreadResolution> {
-    if (this.#externalPrewarms.isSuspended(threadId)) {
-      const restored = await this.#externalPrewarms.restore(threadId, (draft) =>
-        this.#restoreSuspendedPrewarm(draft),
-      );
-      if (restored && !restored.ok) return { kind: "error", error: restored.error };
-    }
+    const initialRestoreError = await this.#restoreSuspendedPrewarmIfNeeded(threadId);
+    if (initialRestoreError) return initialRestoreError;
     const location = await this.#locateExternalThread(threadId);
     if (location.kind !== "external") return location;
+    const lateRestoreError = await this.#restoreSuspendedPrewarmIfNeeded(threadId);
+    if (lateRestoreError) return lateRestoreError;
     await this.#waitForPlugins();
     return this.#externalRuntime.resolve(threadId, options);
+  }
+
+  async #restoreSuspendedPrewarmIfNeeded(
+    threadId: string,
+  ): Promise<Extract<ExternalThreadResolution, { kind: "error" }> | undefined> {
+    if (!this.#externalPrewarms.isSuspended(threadId)) return undefined;
+    const restored = await this.#externalPrewarms.restore(threadId, (draft) =>
+      this.#restoreSuspendedPrewarm(draft),
+    );
+    return restored && !restored.ok ? { kind: "error", error: restored.error } : undefined;
   }
 
   /**
@@ -9574,34 +9582,42 @@ export class AppServerHost {
   async #readColdExternalThread(threadId: string): Promise<ExternalThreadColdRead> {
     const suspended = this.#externalPrewarms.getSuspended(threadId);
     if (suspended && !this.#externalRuntime.get(threadId)) {
-      this.#client.noteExternalThread(threadId);
-      return {
-        kind: "cold",
-        record: suspended.record,
-        sessionId: suspended.threadId,
-        thread: externalThreadValue({
-          record: suspended.record,
-          turns: [],
-          sessionId: suspended.threadId,
-        }),
-        turns: [],
-        historicalPlans: new Map(),
-        persistentPlan: false,
-        configuration: {
-          ...(suspended.requestedModel ? { effectiveModel: suspended.requestedModel } : {}),
-          ...(suspended.requestedThinkingOptionId
-            ? { effectiveThinkingOptionId: suspended.requestedThinkingOptionId }
-            : {}),
-          ...(suspended.requestedPermissionModeId
-            ? { effectivePermissionModeId: suspended.requestedPermissionModeId }
-            : {}),
-        },
-      };
+      return this.#readSuspendedPrewarm(suspended);
     }
     const location = await this.#locateExternalThread(threadId);
     if (location.kind !== "external") return location;
+    const lateSuspended = this.#externalPrewarms.getSuspended(threadId);
+    if (lateSuspended && !this.#externalRuntime.get(threadId)) {
+      return this.#readSuspendedPrewarm(lateSuspended);
+    }
     await this.#waitForPlugins();
     return this.#externalRuntime.readCold(threadId);
+  }
+
+  #readSuspendedPrewarm(suspended: SuspendedPrewarmDraft): ExternalThreadColdRead {
+    this.#client.noteExternalThread(suspended.threadId);
+    return {
+      kind: "cold",
+      record: suspended.record,
+      sessionId: suspended.threadId,
+      thread: externalThreadValue({
+        record: suspended.record,
+        turns: [],
+        sessionId: suspended.threadId,
+      }),
+      turns: [],
+      historicalPlans: new Map(),
+      persistentPlan: false,
+      configuration: {
+        ...(suspended.requestedModel ? { effectiveModel: suspended.requestedModel } : {}),
+        ...(suspended.requestedThinkingOptionId
+          ? { effectiveThinkingOptionId: suspended.requestedThinkingOptionId }
+          : {}),
+        ...(suspended.requestedPermissionModeId
+          ? { effectivePermissionModeId: suspended.requestedPermissionModeId }
+          : {}),
+      },
+    };
   }
 
   async #writeResolutionError(

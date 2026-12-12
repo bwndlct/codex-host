@@ -803,6 +803,7 @@ export class ExternalThreadIdleRelease {
     const closing = this.#close(thread, state).finally(() => {
       this.#closing.delete(thread.id);
       this.#pending.delete(closing);
+      this.#scheduleSafetyCheck();
     });
     this.#closing.set(thread.id, closing);
     this.#pending.add(closing);
