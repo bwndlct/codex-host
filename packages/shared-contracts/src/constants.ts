@@ -14,3 +14,4 @@ export * from "./roles-pure.js";
 export * from "./remote-peers-pure.js";
 export * from "./group-chat-pure.js";
 export * from "./state-vector.js";
+export * from "./projectless-workspace.js";
