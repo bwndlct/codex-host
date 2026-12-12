@@ -2249,6 +2249,8 @@ export class AppServerHost {
                 await activity.whenSeeded();
                 return activity.read();
               },
+              watchUnread: (threadIds, receive) =>
+                this.#ensureExtensionActivity().watchUnread(threadIds, receive),
               releaseActivity: () => this.#releaseExtensionActivity(),
               describeHarness: async (id) => {
                 if (id === "codex") return { id: harnessIdSchema.parse("codex"), name: "Codex" };
@@ -3117,6 +3119,7 @@ export class AppServerHost {
       snapshot: (id) => this.#readExtensionActivitySnapshot(id),
       seedActiveThreadIds: () => this.#activeExtensionActivityThreadIds(),
       readMetadata: (id) => this.#readExtensionActivityMetadata(id),
+      readUnread: (id) => this.#readExtensionActivityUnread(id),
       describeHarness: (id) => this.#describeExtensionActivityHarness(id),
       diagnose: (error) => this.#diagnose(error),
     });
@@ -3226,6 +3229,38 @@ export class AppServerHost {
             ? thread.updatedAt
             : 0,
       };
+    } catch {
+      return null;
+    }
+  }
+
+  async #readExtensionActivityUnread(id: string): Promise<boolean | null> {
+    try {
+      if ((await this.#locateExternalThread(id)).kind !== "official") return null;
+      const response = await this.#requestOfficial("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      if (isRecord(response.error)) return null;
+      const result = isRecord(response.result) ? response.result : undefined;
+      if (!result || !Object.hasOwn(result, "readState")) return null;
+      const readState = result.readState;
+      if (readState === null) return null;
+      if (
+        !isRecord(readState) ||
+        typeof readState.revision !== "string" ||
+        !Object.hasOwn(readState, "firstUnread")
+      )
+        return null;
+      const firstUnread = readState.firstUnread;
+      if (firstUnread === null) return false;
+      if (
+        isRecord(firstUnread) &&
+        (firstUnread.type === "threadStart" ||
+          (firstUnread.type === "turn" && typeof firstUnread.turnId === "string"))
+      )
+        return true;
+      return null;
     } catch {
       return null;
     }
@@ -4170,6 +4205,14 @@ export class AppServerHost {
       return;
     }
     const parsed = input.value;
+    if (
+      isRecord(parsed) &&
+      parsed.method === "thread/readState/changed" &&
+      isRecord(parsed.params) &&
+      typeof parsed.params.threadId === "string"
+    ) {
+      this.clientEvents.changed(parsed.params.threadId, parsed.method);
+    }
     if (isRecord(parsed) && typeof parsed.method === "string" && isRecord(parsed.params))
       this.#asyncQuestions.observe(parsed.method, parsed.params as JsonObject);
     const observedAtMs = Date.now();
